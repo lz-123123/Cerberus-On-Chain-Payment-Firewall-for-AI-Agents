@@ -1,0 +1,25 @@
+{
+  "name": "cerberus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cerberus: On-Chain Payment Firewall for AI Agents",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "dev": "npm run dev --workspace=@cerberus/demo",
+    "demo": "npm run dev --workspace=@cerberus/demo",
+    "compile": "npm run compile --workspace=@cerberus/contracts",
+    "node": "npm run node --workspace=@cerberus/contracts",
+    "deploy:local": "npm run deploy:local --workspace=@cerberus/contracts",
+    "deploy:base-sepolia": "npm run deploy:base-sepolia --workspace=@cerberus/contracts",
+    "mcp:identity": "npm run start --workspace=@cerberus/mcp-identity",
+    "mcp:guard": "npm run start --workspace=@cerberus/mcp-payment-guard",
+    "mcp:execution": "npm run start --workspace=@cerberus/mcp-execution"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

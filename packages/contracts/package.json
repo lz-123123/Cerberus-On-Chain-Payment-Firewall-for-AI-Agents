@@ -1,0 +1,20 @@
+{
+  "name": "@cerberus/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "compile": "hardhat compile",
+    "node": "hardhat node",
+    "deploy:base-sepolia": "hardhat run scripts/deploy.ts --network baseSepolia",
+    "deploy:local": "hardhat run scripts/deploy.ts --network localhost",
+    "deploy:hardhat": "hardhat run scripts/deploy.ts --network hardhat",
+    "smoke-pay": "hardhat run scripts/smoke-pay.ts --network localhost"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "hardhat": "^2.22.19",
+    "typescript": "^5.8.2",
+    "ts-node": "^10.9.2",
+    "dotenv": "^16.4.7"
+  }
+}
