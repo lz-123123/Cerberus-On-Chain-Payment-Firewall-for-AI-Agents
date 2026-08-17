@@ -68,6 +68,18 @@ export class CerberusStore {
     return agent;
   }
 
+  updateAgent(agentId: string, patch: Partial<AgentRecord>): AgentRecord | undefined {
+    const current = this.agents.get(agentId);
+    if (!current) return undefined;
+    const updated = { ...current, ...patch, agentId: current.agentId };
+    this.agents.set(agentId, updated);
+    return updated;
+  }
+
+  revokeAgent(agentId: string): boolean {
+    return this.agents.delete(agentId);
+  }
+
   issueChallenge(agentId: string): string {
     const nonce = randomBytes(16).toString('hex');
     this.pendingNonces.set(agentId, nonce);
@@ -139,19 +151,22 @@ export class CerberusStore {
   }
 }
 
-/** Singleton store for demo — shared across API and MCP servers in-process */
-let globalStore: CerberusStore | null = null;
+/** Singleton store for demo — shared across Next route bundles in-process. */
+declare global {
+  // eslint-disable-next-line no-var
+  var __cerberusStore: CerberusStore | undefined;
+}
 
 export function getStore(): CerberusStore {
-  if (!globalStore) {
-    globalStore = new CerberusStore();
+  if (!globalThis.__cerberusStore) {
+    globalThis.__cerberusStore = new CerberusStore();
   }
-  return globalStore;
+  return globalThis.__cerberusStore;
 }
 
 export function resetStore(): CerberusStore {
-  globalStore = new CerberusStore();
-  return globalStore;
+  globalThis.__cerberusStore = new CerberusStore();
+  return globalThis.__cerberusStore;
 }
 
 export { SCAM_ADDRESSES, DEFAULT_WHITELIST, DEFAULT_AGENTS };

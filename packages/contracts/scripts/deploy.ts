@@ -8,8 +8,6 @@ const DEMO_MERCHANTS = [
   '0x2222222222222222222222222222222222222222',
 ];
 
-/** Off-chain store demo user; MetaMask may use a different wallet for pay() */
-const DEMO_USER = '0x4444444444444444444444444444444444444444';
 
 async function main() {
   const [deployer, ...rest] = await ethers.getSigners();
@@ -33,17 +31,17 @@ async function main() {
   const policyAddress = await policy.getAddress();
   console.log('Policy:', policyAddress);
 
-  const Gateway = await ethers.getContractFactory('PaymentGateway');
-  const gateway = await Gateway.deploy(policyAddress, usdcAddress);
-  await gateway.waitForDeployment();
-  const gatewayAddress = await gateway.getAddress();
-  console.log('PaymentGateway:', gatewayAddress);
-
   const Registry = await ethers.getContractFactory('AgentRegistry');
   const registry = await Registry.deploy();
   await registry.waitForDeployment();
   const registryAddress = await registry.getAddress();
   console.log('AgentRegistry:', registryAddress);
+
+  const Gateway = await ethers.getContractFactory('PaymentGateway');
+  const gateway = await Gateway.deploy(policyAddress, usdcAddress, registryAddress);
+  await gateway.waitForDeployment();
+  const gatewayAddress = await gateway.getAddress();
+  console.log('PaymentGateway:', gatewayAddress);
 
   // Seed demo whitelist on-chain
   for (const merchant of DEMO_MERCHANTS) {
@@ -62,8 +60,8 @@ async function main() {
 
   // Register demo agent — ethers.id() === viem keccak256(stringToBytes())
   const agentId = ethers.id('agent-shopping-001');
-  await (await registry.registerAgent(agentId, DEMO_USER)).wait();
-  console.log('Registered agent-shopping-001 →', agentId);
+  await (await registry.registerAgent(agentId, deployer.address)).wait();
+  console.log('Registered agent-shopping-001 →', agentId, 'owner:', deployer.address);
 
   const rpcUrl = isLocal
     ? 'http://127.0.0.1:8545'

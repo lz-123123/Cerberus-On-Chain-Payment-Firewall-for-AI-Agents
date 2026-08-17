@@ -43,6 +43,31 @@ export const policyAbi = [
 export const paymentGatewayAbi = [
   {
     type: 'function',
+    name: 'nonces',
+    stateMutability: 'view',
+    inputs: [
+      { name: '', type: 'bytes32' },
+      { name: '', type: 'address' },
+    ],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'payByDelegate',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'agentId', type: 'bytes32' },
+      { name: 'payer', type: 'address' },
+      { name: 'to', type: 'address' },
+      { name: 'amount', type: 'uint256' },
+      { name: 'nonce', type: 'uint256' },
+      { name: 'deadline', type: 'uint256' },
+      { name: 'signature', type: 'bytes' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
     name: 'pay',
     stateMutability: 'nonpayable',
     inputs: [
@@ -78,6 +103,23 @@ export const paymentGatewayAbi = [
 ] as const satisfies Abi;
 
 export const agentRegistryAbi = [
+  {
+    type: 'function',
+    name: 'agentDelegate',
+    stateMutability: 'view',
+    inputs: [{ name: '', type: 'bytes32' }],
+    outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    type: 'function',
+    name: 'setAgentDelegate',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'agentId', type: 'bytes32' },
+      { name: 'delegate', type: 'address' },
+    ],
+    outputs: [],
+  },
   {
     type: 'function',
     name: 'isRegistered',

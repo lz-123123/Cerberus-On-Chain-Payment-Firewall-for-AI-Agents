@@ -7,10 +7,13 @@ import {
   useDisconnect,
   useSwitchChain,
   useWriteContract,
+  useReadContract,
+  useSignMessage,
   useWaitForTransactionReceipt,
 } from 'wagmi';
 import { CHAIN_ID, GATEWAY_ADDRESS, ONCHAIN_ENABLED, USDC_ADDRESS } from '@/lib/wagmi';
 import { hashAgentId, paymentGatewayAbi, mockUsdcAbi, usdToUsdcUnits } from '@cerberus/core/chain';
+import { encodePacked, keccak256 } from 'viem';
 
 interface OnChainPayProps {
   agentId: string;
@@ -36,7 +39,16 @@ export function OnChainPay({ agentId, to, amountUsd, enabled }: OnChainPayProps)
 
   const { writeContractAsync: approveAsync } = useWriteContract();
   const { writeContractAsync: payAsync } = useWriteContract();
+  const { signMessageAsync } = useSignMessage();
   const [payHash, setPayHash] = useState<`0x${string}` | undefined>();
+  const { data: delegatedNonce } = useReadContract({
+    address: GATEWAY_ADDRESS,
+    abi: paymentGatewayAbi,
+    functionName: 'nonces',
+    args: address ? [agentBytes, address] : undefined,
+    chainId: CHAIN_ID,
+    query: { enabled: Boolean(address && GATEWAY_ADDRESS) },
+  });
 
   const { isLoading: confirmingPay } = useWaitForTransactionReceipt({ hash: payHash });
 
@@ -98,11 +110,19 @@ export function OnChainPay({ agentId, to, amountUsd, enabled }: OnChainPayProps)
       });
 
       setPhase('paying');
+      const payer = address!;
+      const nonce = delegatedNonce ?? BigInt(0);
+      const deadline = BigInt(Math.floor(Date.now() / 1000) + 300);
+      const digest = keccak256(encodePacked(
+        ['address', 'uint256', 'bytes32', 'address', 'address', 'uint256', 'uint256', 'uint256'],
+        [GATEWAY_ADDRESS!, BigInt(CHAIN_ID), agentBytes, payer, to as `0x${string}`, amount, nonce, deadline],
+      ));
+      const signature = await signMessageAsync({ message: { raw: digest } });
       const hash = await payAsync({
         address: GATEWAY_ADDRESS!,
         abi: paymentGatewayAbi,
-        functionName: 'pay',
-        args: [agentBytes, to as `0x${string}`, amount],
+        functionName: 'payByDelegate',
+        args: [agentBytes, payer, to as `0x${string}`, amount, nonce, deadline, signature],
         chainId: CHAIN_ID,
       });
       setPayHash(hash);
@@ -130,7 +150,7 @@ export function OnChainPay({ agentId, to, amountUsd, enabled }: OnChainPayProps)
         ⛓️ Execute On-Chain Payment
       </div>
       <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-        Firewall approved — now sign with your wallet to call PaymentGateway.pay() on {networkLabel}.
+        Firewall approved — authorize a delegated payment; your wallet remains the payer on {networkLabel}.
       </p>
 
       {!isConnected ? (
@@ -229,7 +249,7 @@ export function OnChainPay({ agentId, to, amountUsd, enabled }: OnChainPayProps)
                 ? 'Step 1/2: Approving mUSDC...'
                 : phase === 'paying'
                   ? 'Step 2/2: PaymentGateway.pay()...'
-                  : `Approve & Pay $${amountUsd} on-chain`}
+                : `Authorize & Pay $${amountUsd} via delegate`}
             </button>
           )}
         </div>

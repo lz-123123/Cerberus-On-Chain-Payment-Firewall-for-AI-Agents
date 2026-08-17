@@ -120,14 +120,19 @@ export class CerberusFirewall {
     const executionLayer = layers.find((l) => l.layer === 'execution');
     const chainMode = executionLayer?.details?.chainMode as string | undefined;
 
-    store.appendAudit({
-      auditId,
-      timestamp,
-      request,
-      layers,
-      finalDecision: decision,
-      onChainSimulated: chainMode !== 'on-chain',
-    });
+    // Challenge issuance is an identity handshake, not a payment attempt.
+    // Custom Payment performs this preflight request without `to`/`amount`; do
+    // not mix it into the payment audit chain or it appears as a false block.
+    if (typeof request.to === 'string' && typeof request.amount === 'number') {
+      store.appendAudit({
+        auditId,
+        timestamp,
+        request,
+        layers,
+        finalDecision: decision,
+        onChainSimulated: chainMode !== 'on-chain',
+      });
+    }
 
     return { decision, layers, auditId, timestamp, message };
   }

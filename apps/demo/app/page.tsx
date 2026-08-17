@@ -1,8 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useAccount, useWriteContract } from 'wagmi';
 import { ChainStatusBadge } from '@/components/ChainStatusBadge';
 import { OnChainPay } from '@/components/OnChainPay';
+import { AGENT_REGISTRY_ADDRESS, CHAIN_ID } from '@/lib/wagmi';
+import { agentRegistryAbi, hashAgentId } from '@cerberus/core/chain';
 
 interface LayerResult {
   layer: string;
@@ -38,12 +41,23 @@ interface Policy {
   approvalThreshold: number;
 }
 
+interface AgentRecord {
+  agentId: string;
+  publicKey: string;
+  walletAddress: string;
+  name: string;
+  active: boolean;
+  registeredAt: string;
+}
+
 interface AuditRecord {
   auditId: string;
   timestamp: string;
   finalDecision: string;
-  request: { agentId: string; to: string; amount: number };
+  request: { agentId?: string; to?: string; amount?: number; challengeNonce?: string };
   hash: string;
+  layers?: LayerResult[];
+  onChainSimulated?: boolean;
 }
 
 const LAYER_META: Record<string, { label: string; color: string; num: number }> = {
@@ -59,7 +73,8 @@ export default function DemoPage() {
   const [result, setResult] = useState<FirewallResult | null>(null);
   const [lastRequest, setLastRequest] = useState<{ agentId: string; to: string; amount: number } | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'demo' | 'custom' | 'audit'>('demo');
+  const [activeTab, setActiveTab] = useState<'demo' | 'custom' | 'agents' | 'policy' | 'audit'>('demo');
+  const [agents, setAgents] = useState<AgentRecord[]>([]);
 
   const [customForm, setCustomForm] = useState({
     agentId: 'agent-shopping-001',
@@ -76,16 +91,27 @@ export default function DemoPage() {
   });
   const [policySaving, setPolicySaving] = useState(false);
   const [policyMsg, setPolicyMsg] = useState<string | null>(null);
+  const [selectedAudit, setSelectedAudit] = useState<string | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [showAgentForm, setShowAgentForm] = useState(false);
+  const [agentForm, setAgentForm] = useState({ agentId: '', name: '', walletAddress: '', publicKey: '' });
+  const [agentMsg, setAgentMsg] = useState<string | null>(null);
+  const [delegateAddress, setDelegateAddress] = useState('');
+  const [delegateMsg, setDelegateMsg] = useState<string | null>(null);
+  const { address: ownerWallet } = useAccount();
+  const { writeContractAsync: writeRegistry, isPending: isDelegating } = useWriteContract();
 
   const refresh = useCallback(async () => {
-    const [s, p, a] = await Promise.all([
+    const [s, p, a, ag] = await Promise.all([
       fetch('/api/scenarios').then((r) => r.json()),
       fetch('/api/policy').then((r) => r.json()),
       fetch('/api/audit').then((r) => r.json()),
+      fetch('/api/agents').then((r) => r.json()),
     ]);
     setScenarios(s);
     setPolicy(p);
     setAuditLog(a);
+    setAgents(ag);
     setPolicyDraft({
       maxPerTransaction: p.maxPerTransaction,
       maxDaily: p.maxDaily,
@@ -189,12 +215,69 @@ export default function DemoPage() {
     return { color: 'var(--red)', bg: 'var(--red-bg)' };
   }
 
+  async function toggleAgent(agent: AgentRecord) {
+    await fetch(`/api/agents/${encodeURIComponent(agent.agentId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: !agent.active }),
+    });
+    await refresh();
+  }
+
+  async function registerAgent() {
+    setAgentMsg(null);
+    const res = await fetch('/api/agents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(agentForm),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setAgentMsg(data.error ?? 'Registration failed');
+      return;
+    }
+    setAgentForm({ agentId: '', name: '', walletAddress: '', publicKey: '' });
+    setShowAgentForm(false);
+    setSelectedAgentId(data.agentId);
+    setAgentMsg('Agent registered successfully');
+    await refresh();
+  }
+
+  async function bindDelegate(agentId: string) {
+    setDelegateMsg(null);
+    if (!AGENT_REGISTRY_ADDRESS || !ownerWallet) {
+      setDelegateMsg('Connect the user wallet first');
+      return;
+    }
+    if (!/^0x[a-fA-F0-9]{40}$/.test(delegateAddress)) {
+      setDelegateMsg('Enter a valid delegate wallet address');
+      return;
+    }
+    try {
+      const hash = await writeRegistry({
+        address: AGENT_REGISTRY_ADDRESS,
+        abi: agentRegistryAbi,
+        functionName: 'setAgentDelegate',
+        args: [hashAgentId(agentId), delegateAddress as `0x${string}`],
+        chainId: CHAIN_ID,
+      });
+      setDelegateMsg(`Delegate bound · tx ${hash.slice(0, 10)}…`);
+    } catch (error) {
+      setDelegateMsg(error instanceof Error ? error.message : 'Delegate binding failed');
+    }
+  }
+
+  const blockedCount = auditLog.filter((r) => r.finalDecision === 'blocked').length;
+  const approvedCount = auditLog.filter((r) => r.finalDecision === 'approved').length;
+  const preventedAmount = auditLog.filter((r) => r.finalDecision === 'blocked').reduce((sum, r) => sum + Number(r.request.amount || 0), 0);
+  const currentDailySpend = auditLog.filter((r) => r.finalDecision === 'approved').reduce((sum, r) => sum + Number(r.request.amount || 0), 0);
+
   return (
-    <div style={{ maxWidth: 1200, margin: '0 auto', padding: '2rem 1.5rem' }}>
+    <div className="app-shell" style={{ maxWidth: 1200, margin: '0 auto', padding: '2rem 1.5rem' }}>
       {/* Header */}
-      <header style={{ marginBottom: '2.5rem' }}>
+      <header className="app-header" style={{ marginBottom: '1.5rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
-          <span style={{ fontSize: '2rem' }}>🐺</span>
+          <span className="brand-mark" style={{ fontSize: '1.35rem' }}>🐺</span>
           <h1 style={{ fontSize: '2rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
             Cerberus
           </h1>
@@ -216,6 +299,20 @@ export default function DemoPage() {
           Three-layer payment firewall for AI agents — Identity → Risk Control → On-chain Policy
         </p>
       </header>
+
+      <div className="metric-grid" style={{ marginBottom: '1.5rem' }}>
+        {[
+          ['Blocked', blockedCount, 'var(--red)'],
+          ['Approved', approvedCount, 'var(--green)'],
+          ['Prevented amount', `$${preventedAmount}`, 'var(--yellow)'],
+          ['Approved spend', `$${currentDailySpend}${policy ? ` / $${policy.maxDaily}` : ''}`, 'var(--accent)'],
+        ].map(([label, value, color]) => (
+          <div className="metric-card" key={String(label)} style={{ padding: '0.8rem 1rem', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--bg-card)' }}>
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</div>
+            <div style={{ color: String(color), fontWeight: 700, fontSize: '1.35rem', marginTop: '0.2rem' }}>{value}</div>
+          </div>
+        ))}
+      </div>
 
       {/* Architecture strip */}
       <div
@@ -255,9 +352,10 @@ export default function DemoPage() {
       </div>
 
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem' }}>
-        {(['demo', 'custom', 'audit'] as const).map((tab) => (
+      <div className="tab-bar" style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem' }}>
+        {(['demo', 'custom', 'agents', 'policy', 'audit'] as const).map((tab) => (
           <button
+            className="tab-button"
             key={tab}
             onClick={() => setActiveTab(tab)}
             style={{
@@ -271,10 +369,11 @@ export default function DemoPage() {
               fontSize: '0.875rem',
             }}
           >
-            {tab === 'demo' ? 'Demo Scenarios' : tab === 'custom' ? 'Custom Payment' : 'Audit Log'}
+            {tab === 'demo' ? 'Overview' : tab === 'custom' ? 'Custom Payment' : tab === 'agents' ? 'Agent Registry' : tab === 'policy' ? 'Policy Center' : 'Audit Log'}
           </button>
         ))}
         <button
+          className="reset-button"
           onClick={resetDemo}
           style={{
             marginLeft: 'auto',
@@ -290,13 +389,14 @@ export default function DemoPage() {
         </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: result ? '1fr 1fr' : '1fr', gap: '1.5rem' }}>
+      <div className="content-grid" style={{ display: 'grid', gridTemplateColumns: result && (activeTab === 'demo' || activeTab === 'custom') ? '1fr 1fr' : '1fr', gap: '1.5rem' }}>
         {/* Left panel */}
         <div>
           {activeTab === 'demo' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {scenarios.map((s) => (
-                <button
+                    <button
+                      className="scenario-card"
                   key={s.id}
                   onClick={() => runScenario(s.id)}
                   disabled={loading !== null}
@@ -322,11 +422,80 @@ export default function DemoPage() {
                   </p>
                 </button>
               ))}
+              <button
+                onClick={() => runScenario('execution-block')}
+                disabled={loading !== null}
+                style={{ textAlign: 'left', padding: '1rem 1.25rem', borderRadius: 12, border: '1px solid var(--red)', background: 'var(--red-bg)', color: 'var(--text)' }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: '0.35rem' }}>🛡️ Direct Gateway Attack · bypass MCP</div>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  Simulate a payment sent directly to the Gateway. The on-chain whitelist remains the hard floor and rejects the non-whitelisted recipient.
+                </p>
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'agents' && (
+            <div className="registry-grid">
+              <div className="section-heading">
+                <div>
+                  <div className="section-label">Identity layer</div>
+                  <h2>Registered Agents</h2>
+                </div>
+                <span className="count-badge">{agents.length} active record{agents.length === 1 ? '' : 's'}</span>
+              </div>
+              {agents.map((agent) => (
+                <button className="registry-card" key={agent.agentId} onClick={() => setSelectedAgentId(selectedAgentId === agent.agentId ? null : agent.agentId)} style={{ textAlign: 'left', width: '100%' }}>
+                  <div className="agent-avatar">{agent.name.slice(0, 1)}</div>
+                  <div className="agent-main">
+                    <div className="agent-title-row"><strong>{agent.name}</strong><span className={agent.active ? 'status-chip status-chip-green' : 'status-chip status-chip-red'}>{agent.active ? 'ACTIVE' : 'SUSPENDED'}</span></div>
+                    <div className="mono agent-id">{agent.agentId}</div>
+                    <div className="agent-meta"><span>Wallet <b className="mono">{agent.walletAddress.slice(0, 8)}…{agent.walletAddress.slice(-6)}</b></span><span>Registered {new Date(agent.registeredAt).toLocaleDateString()}</span></div>
+                  </div>
+                  <div className="agent-trust"><span>Trust</span><strong>Verified</strong></div>
+                </button>
+              ))}
+              {selectedAgentId && (() => {
+                const agent = agents.find((item) => item.agentId === selectedAgentId);
+                if (!agent) return null;
+                const activity = auditLog.filter((record) => record.request.agentId === agent.agentId);
+                const spend = activity.filter((record) => record.finalDecision === 'approved').reduce((sum, record) => sum + Number(record.request.amount ?? 0), 0);
+                return <div className="agent-detail-card">
+                  <div className="section-heading"><div><div className="section-label">Agent detail</div><h2>{agent.name}</h2></div><button className="status-chip status-chip-red" onClick={(event) => { event.stopPropagation(); void toggleAgent(agent); }}>{agent.active ? 'SUSPEND AGENT' : 'ACTIVATE AGENT'}</button></div>
+                  <div className="agent-detail-grid"><div><span className="section-label">Identity</span><div className="mono detail-value">{agent.agentId}</div><div className="mono detail-value">{agent.walletAddress}</div></div><div><span className="section-label">Session activity</span><div className="detail-stat"><strong>${spend}</strong><span>approved spend</span></div><div className="detail-stat"><strong>{activity.length}</strong><span>audit events</span></div></div></div>
+                  <div className="agent-permissions"><span className="section-label">Permissions</span><span>✓ Challenge authentication</span><span>✓ Whitelisted recipients only</span><span>✕ Cannot modify Policy</span></div>
+                  <div className="delegate-panel"><div><span className="section-label">Delegated wallet</span><p>Authorize a separate Agent key to request payments while this user wallet remains the payer.</p></div><div className="delegate-form"><input value={delegateAddress} placeholder="0x delegate wallet address" onChange={(event) => setDelegateAddress(event.target.value)} /><button className="primary-action" disabled={isDelegating} onClick={() => void bindDelegate(agent.agentId)}>{isDelegating ? 'Confirming…' : 'Bind Delegate'}</button></div>{delegateMsg && <div className="form-message">{delegateMsg}</div>}</div>
+                </div>;
+              })()}
+              {!showAgentForm ? (
+                <button className="empty-state-card" onClick={() => { setShowAgentForm(true); setAgentMsg(null); }} style={{ width: '100%', textAlign: 'left' }}><span>＋</span><div><strong>Register another agent</strong><p>Bind an Agent ID to a wallet and activate identity verification.</p></div><span className="coming-soon">Add agent</span></button>
+              ) : (
+                <div className="agent-form-card">
+                  <div className="section-heading"><div><div className="section-label">New identity</div><h2>Register Agent</h2></div><button className="form-close" onClick={() => setShowAgentForm(false)}>×</button></div>
+                  <div className="agent-form-grid">
+                    {([['agentId', 'Agent ID', 'agent-research-002'], ['name', 'Display name', 'Research Agent'], ['walletAddress', 'Wallet address', '0x...'], ['publicKey', 'Public key (optional)', 'ed25519:...']] as const).map(([key, label, placeholder]) => <label key={key}><span>{label}</span><input value={agentForm[key]} placeholder={placeholder} onChange={(event) => setAgentForm({ ...agentForm, [key]: event.target.value })} /></label>)}
+                  </div>
+                  <div className="agent-form-actions"><button className="secondary-action" onClick={() => setShowAgentForm(false)}>Cancel</button><button className="primary-action" disabled={!agentForm.agentId || !agentForm.name || !agentForm.walletAddress} onClick={() => void registerAgent()}>Register Agent</button></div>
+                  {agentMsg && <p className="form-message">{agentMsg}</p>}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'policy' && policy && (
+            <div className="policy-center">
+              <div className="section-heading"><div><div className="section-label">Control plane</div><h2>Policy Center</h2></div><span className="status-chip status-chip-green">ENFORCING</span></div>
+              <div className="policy-hero"><div><span className="section-label">Current posture</span><h3>Layered payment protection is active</h3><p>Soft controls screen intent and budgets off-chain. The on-chain whitelist remains the non-bypassable hard floor.</p></div><div className="policy-score"><strong>3/3</strong><span>gates online</span></div></div>
+              <div className="policy-grid">
+                <div className="policy-block"><div className="section-label">Budget controls</div><div className="policy-stat"><span>Max / transaction</span><strong>${policy.maxPerTransaction}</strong></div><div className="policy-stat"><span>Daily limit</span><strong>${policy.maxDaily}</strong></div><div className="policy-stat"><span>Session limit</span><strong>${policy.maxSession}</strong></div></div>
+                <div className="policy-block"><div className="section-label">Risk controls</div><div className="policy-stat"><span>Human approval above</span><strong>${policy.approvalThreshold}</strong></div><div className="policy-stat"><span>Blacklist entries</span><strong>{policy.blacklist.length}</strong></div><div className="policy-stat"><span>Whitelisted recipients</span><strong>{policy.whitelist.length}</strong></div></div>
+              </div>
+              <div className="policy-addresses"><div className="section-label">On-chain whitelist</div>{policy.whitelist.map((address) => <div className="address-row" key={address}><span className="status-dot" /> <span className="mono">{address}</span><span className="address-verified">VERIFIED</span></div>)}</div>
             </div>
           )}
 
           {activeTab === 'custom' && (
-            <div
+            <div className="panel"
               style={{
                 padding: '1.25rem',
                 borderRadius: 12,
@@ -335,7 +504,24 @@ export default function DemoPage() {
               }}
             >
               <h3 style={{ marginBottom: '1rem', fontWeight: 600 }}>Custom Payment Request</h3>
-              {(['agentId', 'to', 'purpose', 'challengeSignature'] as const).map((field) => (
+              <label style={{ display: 'block', marginBottom: '0.75rem' }}>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                  agentId · registered identity
+                </span>
+                <select
+                  value={customForm.agentId}
+                  onChange={(e) => setCustomForm({ ...customForm, agentId: e.target.value })}
+                  style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', fontSize: '0.8rem' }}
+                >
+                  {agents.length === 0 && <option value="">No registered agents</option>}
+                  {agents.map((agent) => (
+                    <option key={agent.agentId} value={agent.agentId}>
+                      {agent.name} · {agent.agentId}{agent.active ? '' : ' · SUSPENDED'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(['to', 'purpose', 'challengeSignature'] as const).map((field) => (
                 <label key={field} style={{ display: 'block', marginBottom: '0.75rem' }}>
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
                     {field}
@@ -401,6 +587,7 @@ export default function DemoPage() {
                 const ds = decisionStyle(r.finalDecision);
                 return (
                   <div
+                    className="audit-item"
                     key={r.auditId}
                     style={{
                       padding: '0.75rem 1rem',
@@ -429,11 +616,29 @@ export default function DemoPage() {
                       </span>
                     </div>
                     <div className="mono" style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
-                      {r.request.agentId} → {r.request.to.slice(0, 10)}... ${r.request.amount}
+                      {r.request.to
+                        ? `${r.request.agentId ?? 'unknown-agent'} → ${r.request.to.slice(0, 10)}... $${r.request.amount ?? 0}`
+                        : `${r.request.agentId ?? 'unknown-agent'} → Challenge Request`}
                     </div>
                     <div className="mono" style={{ color: 'var(--text-muted)', fontSize: '0.65rem', marginTop: '0.25rem' }}>
                       hash: {r.hash.slice(0, 16)}...
                     </div>
+                    <button onClick={() => setSelectedAudit(selectedAudit === r.auditId ? null : r.auditId)} style={{ marginTop: '0.55rem', border: 'none', background: 'transparent', color: 'var(--accent)', fontSize: '0.72rem', padding: 0 }}>
+                      {selectedAudit === r.auditId ? 'Hide trace' : 'View trace'} →
+                    </button>
+                    {selectedAudit === r.auditId && (
+                      <div style={{ marginTop: '0.65rem', paddingTop: '0.55rem', borderTop: '1px solid var(--border)' }}>
+                        {(r.layers ?? []).map((layer) => (
+                          <div key={layer.layer} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', marginBottom: '0.3rem' }}>
+                            <span>{LAYER_META[layer.layer]?.label ?? layer.layer}</span>
+                            <span style={{ color: layer.passed ? 'var(--green)' : 'var(--red)' }}>{layer.passed ? 'ALLOW' : 'BLOCK'}</span>
+                          </div>
+                        ))}
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.68rem', marginTop: '0.35rem' }}>
+                          {r.onChainSimulated ? 'Policy evidence: simulated (deploy contracts for live chain reads)' : 'Policy evidence: on-chain'}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -441,7 +646,7 @@ export default function DemoPage() {
           )}
 
           {/* Policy sidebar — interactive limits */}
-          {policy && activeTab !== 'audit' && (
+          {policy && (activeTab === 'demo' || activeTab === 'custom') && (
             <div
               style={{
                 marginTop: '1.5rem',
@@ -550,8 +755,8 @@ export default function DemoPage() {
         </div>
 
         {/* Right panel — Result */}
-        {result && (
-          <div
+        {result && (activeTab === 'demo' || activeTab === 'custom') && (
+          <div className="panel"
             style={{
               padding: '1.25rem',
               borderRadius: 12,
@@ -608,9 +813,9 @@ export default function DemoPage() {
                         {r}
                       </p>
                     ))}
-                    {layer.details?.chainMode && (
+                    {Boolean(layer.details?.chainMode) && (
                       <p style={{ fontSize: '0.7rem', color: 'var(--accent)', marginTop: '0.25rem' }} className="mono">
-                        chain: {String(layer.details.chainMode)} · {String(layer.details.policyType ?? '')}
+                        chain: {String(layer.details?.chainMode)} · {String(layer.details?.policyType ?? '')}
                       </p>
                     )}
                   </div>

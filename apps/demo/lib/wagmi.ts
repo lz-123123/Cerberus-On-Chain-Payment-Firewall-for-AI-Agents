@@ -13,13 +13,11 @@ export const wagmiConfig = createConfig({
   connectors: [
     injected({
       shimDisconnect: true,
-      // Prefer MetaMask when multiple injected wallets exist
-      target: 'metaMask',
     }),
   ],
   transports: {
     [activeChain.id]: http(rpcUrl),
-  },
+  } as Record<typeof baseSepolia.id | typeof hardhat.id, ReturnType<typeof http>>,
   ssr: true,
 });
 
@@ -28,6 +26,9 @@ export const GATEWAY_ADDRESS = process.env
 
 export const USDC_ADDRESS = process.env
   .NEXT_PUBLIC_MOCK_USDC_ADDRESS as `0x${string}` | undefined;
+
+export const AGENT_REGISTRY_ADDRESS = process.env
+  .NEXT_PUBLIC_REGISTRY_ADDRESS as `0x${string}` | undefined;
 
 export const CHAIN_ID = chainId;
 
