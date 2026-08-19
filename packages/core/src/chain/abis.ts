@@ -38,6 +38,23 @@ export const policyAbi = [
     inputs: [{ name: '', type: 'address' }],
     outputs: [{ name: '', type: 'bool' }],
   },
+  {
+    type: 'function',
+    name: 'owner',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ type: 'address' }],
+  },
+  {
+    type: 'function',
+    name: 'setWhitelist',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'recipient', type: 'address' },
+      { name: 'allowed', type: 'bool' },
+    ],
+    outputs: [],
+  },
 ] as const satisfies Abi;
 
 export const paymentGatewayAbi = [
@@ -177,6 +194,8 @@ export const mockUsdcAbi = [
 export const DEMO_ADDRESSES = {
   merchant1: '0x1111111111111111111111111111111111111111' as const,
   merchant2: '0x2222222222222222222222222222222222222222' as const,
+  /** Live owner-authorize demo — do not use Scenario 3's unknown address */
+  newMerchant: '0x5555555555555555555555555555555555555555' as const,
   scam: '0xDeadDeaddEadDeaddEadDeaddEadDeaddEadDEAD' as const,
   unknown: '0x3333333333333333333333333333333333333333' as const,
   user: '0x4444444444444444444444444444444444444444' as const,

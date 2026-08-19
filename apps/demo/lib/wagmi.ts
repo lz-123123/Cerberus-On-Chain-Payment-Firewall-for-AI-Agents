@@ -21,6 +21,9 @@ export const wagmiConfig = createConfig({
   ssr: true,
 });
 
+export const POLICY_ADDRESS = process.env
+  .NEXT_PUBLIC_POLICY_ADDRESS as `0x${string}` | undefined;
+
 export const GATEWAY_ADDRESS = process.env
   .NEXT_PUBLIC_GATEWAY_ADDRESS as `0x${string}` | undefined;
 

@@ -1,11 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useAccount, useWriteContract } from 'wagmi';
+import { useAccount } from 'wagmi';
 import { ChainStatusBadge } from '@/components/ChainStatusBadge';
 import { OnChainPay } from '@/components/OnChainPay';
-import { AGENT_REGISTRY_ADDRESS, CHAIN_ID } from '@/lib/wagmi';
-import { agentRegistryAbi, hashAgentId } from '@cerberus/core/chain';
+import { AuthorizeMerchant } from '@/components/AuthorizeMerchant';
+import { DEMO_ADDRESSES } from '@cerberus/core/chain';
 
 interface LayerResult {
   layer: string;
@@ -96,10 +96,16 @@ export default function DemoPage() {
   const [showAgentForm, setShowAgentForm] = useState(false);
   const [agentForm, setAgentForm] = useState({ agentId: '', name: '', walletAddress: '', publicKey: '' });
   const [agentMsg, setAgentMsg] = useState<string | null>(null);
-  const [delegateAddress, setDelegateAddress] = useState('');
-  const [delegateMsg, setDelegateMsg] = useState<string | null>(null);
-  const { address: ownerWallet } = useAccount();
-  const { writeContractAsync: writeRegistry, isPending: isDelegating } = useWriteContract();
+  const { isConnected } = useAccount();
+  const [walletSessionAt, setWalletSessionAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isConnected) {
+      setWalletSessionAt((prev) => prev ?? new Date().toISOString());
+    } else {
+      setWalletSessionAt(null);
+    }
+  }, [isConnected]);
 
   const refresh = useCallback(async () => {
     const [s, p, a, ag] = await Promise.all([
@@ -209,6 +215,26 @@ export default function DemoPage() {
     }
   }
 
+  async function handleMerchantAuthorized(merchant: `0x${string}`) {
+    const current = policy?.whitelist ?? [];
+    if (!current.some((addr) => addr.toLowerCase() === merchant.toLowerCase())) {
+      const res = await fetch('/api/policy', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ whitelist: [...current, merchant] }),
+      });
+      const next = await res.json();
+      setPolicy(next);
+    }
+    setCustomForm((form) => ({
+      ...form,
+      to: merchant,
+      amount: 25,
+      purpose: 'Pay newly authorized merchant',
+    }));
+    await refresh();
+  }
+
   function decisionStyle(decision: string) {
     if (decision === 'approved') return { color: 'var(--green)', bg: 'var(--green-bg)' };
     if (decision === 'pending_approval') return { color: 'var(--yellow)', bg: 'var(--yellow-bg)' };
@@ -243,34 +269,13 @@ export default function DemoPage() {
     await refresh();
   }
 
-  async function bindDelegate(agentId: string) {
-    setDelegateMsg(null);
-    if (!AGENT_REGISTRY_ADDRESS || !ownerWallet) {
-      setDelegateMsg('Connect the user wallet first');
-      return;
-    }
-    if (!/^0x[a-fA-F0-9]{40}$/.test(delegateAddress)) {
-      setDelegateMsg('Enter a valid delegate wallet address');
-      return;
-    }
-    try {
-      const hash = await writeRegistry({
-        address: AGENT_REGISTRY_ADDRESS,
-        abi: agentRegistryAbi,
-        functionName: 'setAgentDelegate',
-        args: [hashAgentId(agentId), delegateAddress as `0x${string}`],
-        chainId: CHAIN_ID,
-      });
-      setDelegateMsg(`Delegate bound · tx ${hash.slice(0, 10)}…`);
-    } catch (error) {
-      setDelegateMsg(error instanceof Error ? error.message : 'Delegate binding failed');
-    }
-  }
-
-  const blockedCount = auditLog.filter((r) => r.finalDecision === 'blocked').length;
-  const approvedCount = auditLog.filter((r) => r.finalDecision === 'approved').length;
-  const preventedAmount = auditLog.filter((r) => r.finalDecision === 'blocked').reduce((sum, r) => sum + Number(r.request.amount || 0), 0);
-  const currentDailySpend = auditLog.filter((r) => r.finalDecision === 'approved').reduce((sum, r) => sum + Number(r.request.amount || 0), 0);
+  const sessionAudit = walletSessionAt
+    ? auditLog.filter((r) => r.timestamp >= walletSessionAt)
+    : [];
+  const blockedCount = sessionAudit.filter((r) => r.finalDecision === 'blocked').length;
+  const preventedAmount = sessionAudit
+    .filter((r) => r.finalDecision === 'blocked')
+    .reduce((sum, r) => sum + Number(r.request.amount || 0), 0);
 
   return (
     <div className="app-shell" style={{ maxWidth: 1200, margin: '0 auto', padding: '2rem 1.5rem' }}>
@@ -299,57 +304,6 @@ export default function DemoPage() {
           Three-layer payment firewall for AI agents — Identity → Risk Control → On-chain Policy
         </p>
       </header>
-
-      <div className="metric-grid" style={{ marginBottom: '1.5rem' }}>
-        {[
-          ['Blocked', blockedCount, 'var(--red)'],
-          ['Approved', approvedCount, 'var(--green)'],
-          ['Prevented amount', `$${preventedAmount}`, 'var(--yellow)'],
-          ['Approved spend', `$${currentDailySpend}${policy ? ` / $${policy.maxDaily}` : ''}`, 'var(--accent)'],
-        ].map(([label, value, color]) => (
-          <div className="metric-card" key={String(label)} style={{ padding: '0.8rem 1rem', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--bg-card)' }}>
-            <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</div>
-            <div style={{ color: String(color), fontWeight: 700, fontSize: '1.35rem', marginTop: '0.2rem' }}>{value}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* Architecture strip */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr auto 1fr auto 1fr',
-          gap: '0.5rem',
-          alignItems: 'center',
-          marginBottom: '2rem',
-          padding: '1rem',
-          background: 'var(--bg-card)',
-          borderRadius: 12,
-          border: '1px solid var(--border)',
-        }}
-      >
-        {(['identity', 'risk', 'execution'] as const).map((layer, i) => (
-          <div key={layer} style={{ textAlign: 'center' }}>
-            {i > 0 && <span style={{ display: 'none' }} />}
-            <div
-              style={{
-                fontSize: '0.7rem',
-                color: LAYER_META[layer].color,
-                fontWeight: 600,
-                textTransform: 'uppercase',
-                letterSpacing: '0.08em',
-              }}
-            >
-              Layer {LAYER_META[layer].num}
-            </div>
-            <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{LAYER_META[layer].label}</div>
-          </div>
-        )).reduce<(React.ReactNode)[]>((acc, el, i) => {
-          if (i > 0) acc.push(<div key={`arrow-${i}`} style={{ color: 'var(--text-muted)' }}>→</div>);
-          acc.push(el);
-          return acc;
-        }, [])}
-      </div>
 
       {/* Tabs */}
       <div className="tab-bar" style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem' }}>
@@ -388,6 +342,20 @@ export default function DemoPage() {
           Reset Demo
         </button>
       </div>
+
+      {isConnected && activeTab !== 'demo' && (
+        <div className="metric-grid" style={{ marginBottom: '1.5rem', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+          {[
+            ['Blocked since wallet connect', blockedCount, 'var(--red)'],
+            ['Prevented amount', `$${preventedAmount}`, 'var(--yellow)'],
+          ].map(([label, value, color]) => (
+            <div className="metric-card" key={String(label)} style={{ padding: '0.8rem 1rem', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--bg-card)' }}>
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</div>
+              <div style={{ color: String(color), fontWeight: 700, fontSize: '1.35rem', marginTop: '0.2rem' }}>{value}</div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="content-grid" style={{ display: 'grid', gridTemplateColumns: result && (activeTab === 'demo' || activeTab === 'custom') ? '1fr 1fr' : '1fr', gap: '1.5rem' }}>
         {/* Left panel */}
@@ -464,11 +432,11 @@ export default function DemoPage() {
                   <div className="section-heading"><div><div className="section-label">Agent detail</div><h2>{agent.name}</h2></div><button className="status-chip status-chip-red" onClick={(event) => { event.stopPropagation(); void toggleAgent(agent); }}>{agent.active ? 'SUSPEND AGENT' : 'ACTIVATE AGENT'}</button></div>
                   <div className="agent-detail-grid"><div><span className="section-label">Identity</span><div className="mono detail-value">{agent.agentId}</div><div className="mono detail-value">{agent.walletAddress}</div></div><div><span className="section-label">Session activity</span><div className="detail-stat"><strong>${spend}</strong><span>approved spend</span></div><div className="detail-stat"><strong>{activity.length}</strong><span>audit events</span></div></div></div>
                   <div className="agent-permissions"><span className="section-label">Permissions</span><span>✓ Challenge authentication</span><span>✓ Whitelisted recipients only</span><span>✕ Cannot modify Policy</span></div>
-                  <div className="delegate-panel"><div><span className="section-label">Delegated wallet</span><p>Authorize a separate Agent key to request payments while this user wallet remains the payer.</p></div><div className="delegate-form"><input value={delegateAddress} placeholder="0x delegate wallet address" onChange={(event) => setDelegateAddress(event.target.value)} /><button className="primary-action" disabled={isDelegating} onClick={() => void bindDelegate(agent.agentId)}>{isDelegating ? 'Confirming…' : 'Bind Delegate'}</button></div>{delegateMsg && <div className="form-message">{delegateMsg}</div>}</div>
+                  <div className="delegate-panel"><div><span className="section-label">On-chain settlement</span><p>Live demo pays with PaymentGateway.pay() from the user wallet. Delegate signing is reserved in the contracts and is not part of the finals path.</p></div></div>
                 </div>;
               })()}
               {!showAgentForm ? (
-                <button className="empty-state-card" onClick={() => { setShowAgentForm(true); setAgentMsg(null); }} style={{ width: '100%', textAlign: 'left' }}><span>＋</span><div><strong>Register another agent</strong><p>Bind an Agent ID to a wallet and activate identity verification.</p></div><span className="coming-soon">Add agent</span></button>
+                <button className="empty-state-card" onClick={() => { setShowAgentForm(true); setAgentMsg(null); }} style={{ width: '100%', textAlign: 'left' }}><span>＋</span><div><strong>Register another agent</strong><p>Off-chain Layer 1 only. On-chain pay in Overview still uses the pre-registered shopping agent.</p></div><span className="coming-soon">Add agent</span></button>
               ) : (
                 <div className="agent-form-card">
                   <div className="section-heading"><div><div className="section-label">New identity</div><h2>Register Agent</h2></div><button className="form-close" onClick={() => setShowAgentForm(false)}>×</button></div>
@@ -476,6 +444,7 @@ export default function DemoPage() {
                     {([['agentId', 'Agent ID', 'agent-research-002'], ['name', 'Display name', 'Research Agent'], ['walletAddress', 'Wallet address', '0x...'], ['publicKey', 'Public key (optional)', 'ed25519:...']] as const).map(([key, label, placeholder]) => <label key={key}><span>{label}</span><input value={agentForm[key]} placeholder={placeholder} onChange={(event) => setAgentForm({ ...agentForm, [key]: event.target.value })} /></label>)}
                   </div>
                   <div className="agent-form-actions"><button className="secondary-action" onClick={() => setShowAgentForm(false)}>Cancel</button><button className="primary-action" disabled={!agentForm.agentId || !agentForm.name || !agentForm.walletAddress} onClick={() => void registerAgent()}>Register Agent</button></div>
+                  <p className="form-message">This writes the in-memory identity store for Layer 1. It does not register the agent on-chain — do not use a newly added agent for MetaMask pay.</p>
                   {agentMsg && <p className="form-message">{agentMsg}</p>}
                 </div>
               )}
@@ -491,6 +460,7 @@ export default function DemoPage() {
                 <div className="policy-block"><div className="section-label">Risk controls</div><div className="policy-stat"><span>Human approval above</span><strong>${policy.approvalThreshold}</strong></div><div className="policy-stat"><span>Blacklist entries</span><strong>{policy.blacklist.length}</strong></div><div className="policy-stat"><span>Whitelisted recipients</span><strong>{policy.whitelist.length}</strong></div></div>
               </div>
               <div className="policy-addresses"><div className="section-label">On-chain whitelist</div>{policy.whitelist.map((address) => <div className="address-row" key={address}><span className="status-dot" /> <span className="mono">{address}</span><span className="address-verified">VERIFIED</span></div>)}</div>
+              <AuthorizeMerchant onAuthorized={(merchant) => void handleMerchantAuthorized(merchant)} />
             </div>
           )}
 
@@ -541,6 +511,28 @@ export default function DemoPage() {
                   />
                 </label>
               ))}
+              <button
+                type="button"
+                onClick={() =>
+                  setCustomForm({
+                    ...customForm,
+                    to: DEMO_ADDRESSES.newMerchant,
+                    amount: 25,
+                    purpose: 'Pay new vendor pending owner authorization',
+                  })
+                }
+                style={{
+                  marginBottom: '0.85rem',
+                  padding: '0.4rem 0.75rem',
+                  borderRadius: 8,
+                  border: '1px solid var(--border)',
+                  background: 'transparent',
+                  color: 'var(--text-muted)',
+                  fontSize: '0.75rem',
+                }}
+              >
+                Load unwhitelisted merchant (0x5555…5555)
+              </button>
               <label style={{ display: 'block', marginBottom: '1rem' }}>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
                   amount (USD)

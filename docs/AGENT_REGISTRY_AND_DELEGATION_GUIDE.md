@@ -2,6 +2,18 @@
 
 本文记录 2026-08-17 对 Cerberus Demo 新增的页面、接口、合约能力，以及 Agent 注册、钱包绑定和委托支付流程。
 
+## 决赛演示路径（当前默认）
+
+现场默认不要走委托支付。稳妥顺序：
+
+1. **Overview** 五个场景（假身份 → 风控 → 非白名单 → 成功付款 → 超限额可选）
+2. 场景 4 通过后，MetaMask 调用 `approve` + **`PaymentGateway.pay()`**（两步确认）
+3. 有余量时：Agent Registry **Suspend** 一次，或扫一眼 Audit Log
+4. 评委追问「能不能加商家」：切到 **Policy Center**，用 owner 钱包点 **Authorize merchant on-chain**（默认 `0x5555…5555`，不要授权 `0x3333…`）
+
+不要现场做：绑定 Delegate、注册新 Agent 再点链上付款、讲解 nonce / deadline。  
+`payByDelegate` 仍在合约中，属于后续能力，见下文 Mode B。
+
 ## 1. 今日新增能力概览
 
 ### 页面
@@ -19,7 +31,7 @@
 - 支持 Agent 详情视图
 - 支持 Suspend / Activate
 - 支持查看 Agent 已批准金额和审计事件数量
-- 支持绑定链上 Delegate 钱包
+- 支持绑定链上 Delegate 钱包（合约已实现；**Demo 页面已隐藏绑定表单**，避免决赛误点）
 - Agent 状态会影响 Layer 1 Identity 验证
 
 ### Custom Payment 改进
@@ -272,13 +284,9 @@ Private key:
 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
 ```
 
-### 绑定 Delegate
+### 绑定 Delegate（非决赛默认，页面已隐藏表单）
 
-1. 打开 `Agent Registry`。
-2. 点击 `agent-shopping-001`。
-3. 在 `Delegated wallet` 输入 Delegate 地址。
-4. 点击 `Bind Delegate`。
-5. 在 MetaMask 确认交易。
+Demo 页面不再提供 Bind Delegate，避免现场误点。合约仍有 `setAgentDelegate`。若本地要用脚本绑定，请直接对 `AgentRegistry` 发交易，而不是走 UI。
 
 本地 Hardhat Account #1：
 
@@ -286,16 +294,17 @@ Private key:
 0x70997970C51812dc3A010C7d01b50e0d17dc79C8
 ```
 
-### 执行支付
+### 执行支付（决赛默认）
 
-1. 打开 `Overview` 或 `Custom Payment`。
-2. 选择已注册 Agent。
-3. 运行成功支付场景。
-4. 等待三层防火墙通过。
-5. 点击 `Authorize & Pay ... via delegate`。
-6. 确认 mUSDC approve。
-7. 确认 `payByDelegate` 交易。
-8. 在 Audit Log 查看交易和各层检查结果。
+1. 打开 `Overview`。
+2. 运行 **4 · Successful Payment**。
+3. 等待三层防火墙通过。
+4. 点击 `Approve & Pay ... on-chain`。
+5. 确认 mUSDC `approve`。
+6. 确认 `PaymentGateway.pay()`。
+7. 在 Audit Log 查看交易和各层检查结果。
+
+`payByDelegate` 的双钱包流程仍需单独接两个账户，不作为现场默认按钮。
 
 ## 6. Base Sepolia 测试网流程
 

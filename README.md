@@ -5,9 +5,9 @@ Cerberus 是面向 AI Agent 支付场景的安全中间件。每笔支付依次�
 ## 项目亮点
 
 - 三层防火墙：Identity → Risk Control → Execution
-- Agent Registry：管理 Agent 身份、钱包绑定、状态和 Delegate 权限
+- Agent Registry：查看已注册 Agent，并可暂停 / 激活（作用于 Layer 1）
 - 链上 Policy：白名单和单笔金额上限由智能合约强制执行
-- 委托支付：用户钱包作为资金所有者，Agent Delegate 通过签名请求支付
+- 用户钱包结算：防火墙通过后调用 `PaymentGateway.pay()`；`payByDelegate` 已在合约中预留，不是当前 Demo 默认路径
 - MCP Server：可接入真实 Agent 客户端
 - 可验证审计：保存逐层结果、哈希链和链上支付事件
 
@@ -27,7 +27,7 @@ Payment Request
 │ @cerberus/mcp-payment-guard          │
 ├─────────────────────────────────────┤
 │ Layer 3：Execution                   │
-│ 预算、链上 Policy、Delegate 签名     │
+│ 预算、链上 Policy、钱包签名 pay()    │
 │ @cerberus/mcp-execution              │
 └─────────────────────────────────────┘
       │
@@ -39,7 +39,7 @@ Payment Request
 
 - **Overview**：五种场景、三层结果和安全指标
 - **Custom Payment**：从 Agent Registry 下拉选择 Agent，创建自定义支付
-- **Agent Registry**：注册 Agent、查看详情、暂停/激活、绑定 Delegate
+- **Agent Registry**：查看 Agent、暂停/激活（Layer 1）；新注册仅写入链下 Store
 - **Policy Center**：查看预算、风险策略和链上白名单
 - **Audit Log**：查看支付决定、哈希和逐层 Trace
 
@@ -66,26 +66,11 @@ DELETE /api/agents/:agentId
 }
 ```
 
-当前 Registry 支持动态列表、详情、活动统计、新 Agent 注册、Suspend / Activate 和 Delegate 绑定。Custom Payment 的 `agentId` 也从 Registry 动态生成下拉框。
+当前 Registry 支持动态列表、详情、活动统计、新 Agent 注册（链下 Layer 1）以及 Suspend / Activate。Custom Payment 的 `agentId` 从 Registry 动态生成下拉框。
 
-### 委托支付合约
+Policy Center 提供 **Authorize merchant（仅 owner）**：调用链上 `Policy.setWhitelist`。默认商家 `0x5555…5555`，不会改掉场景 3 使用的 `0x3333…`。
 
-`AgentRegistry.sol` 增加：
-
-```solidity
-setAgentDelegate(bytes32 agentId, address delegate)
-isAuthorized(bytes32 agentId, address signer)
-```
-
-`PaymentGateway.sol` 增加：
-
-```solidity
-payByDelegate(bytes32 agentId, address payer, address to,
-              uint256 amount, uint256 nonce, uint256 deadline,
-              bytes signature)
-```
-
-Gateway 会检查 owner/delegate、nonce、deadline、Policy 和用户钱包 allowance。
+合约已预留委托支付（`setAgentDelegate` / `payByDelegate`），便于后续「用户出钱、Agent 签名」。**当前 Demo 默认路径仍是用户钱包调用 `PaymentGateway.pay()`**，避免决赛现场多一次签名、双钱包未接好导致失败。
 
 ## Agent 注册与钱包流程
 
@@ -98,28 +83,12 @@ POST /api/agents → 内存 Agent Store
           ↓
 Agent 出现在 Registry
           ↓
-查看、暂停、激活、绑定 Delegate
+查看、暂停、激活
 ```
 
-### Mode B：用户控制钱包，Agent 使用委托权限
+页面注册只写入内存 Store，用于 Layer 1 演示。链上付款请使用部署时登记的 `agent-shopping-001`。
 
-```text
-用户钱包：持有资金、配置 Delegate、授权 Gateway 扣款
-Agent Delegate：对支付请求提供签名
-PaymentGateway：验证 owner/delegate、nonce、deadline 和 Policy，随后从用户钱包 transferFrom
-```
-
-完整流程：
-
-1. 注册 Agent 并绑定用户钱包。
-2. 用户在 Agent Registry 输入 Delegate 地址。
-3. 调用 `setAgentDelegate` 写入链上关系。
-4. Agent/owner 对支付摘要签名。
-5. Gateway 调用 `payByDelegate` 验证签名。
-6. 检查 nonce、deadline、预算和 Policy。
-7. 从用户钱包扣除 mUSDC，支付给白名单商户。
-
-当前本地 Demo 为便于测试，也允许已连接的 Agent owner 作为授权签名者；严格的独立 Delegate 钱包签名可继续扩展。
+委托支付（Mode B）的合约接口见 `docs/AGENT_REGISTRY_AND_DELEGATION_GUIDE.md`，不是决赛默认演示路径。
 
 ## API
 
@@ -183,7 +152,7 @@ Hardhat Account #0 私钥：
 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
 ```
 
-测试步骤：导入 Account #0 → 切换到 Localhost 8545 → Agent Registry 绑定 Delegate → Overview/Custom Payment 选择 Agent → 运行成功支付 → 确认 approve 和 `payByDelegate` → Audit Log 查看结果。
+测试步骤：导入 Account #0 → 切换到 Localhost 8545 → Overview 运行 **4 · Successful Payment** → Connect Wallet → 确认 `approve` 和 `PaymentGateway.pay()` → 可选：Agent Registry 暂停 Agent 展示 Layer 1，或打开 Audit Log 查看逐层结果。
 
 Hardhat 节点重启会清空状态，需要重新部署。
 
