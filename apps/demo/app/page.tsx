@@ -5,7 +5,6 @@ import { useAccount } from 'wagmi';
 import { ChainStatusBadge } from '@/components/ChainStatusBadge';
 import { OnChainPay } from '@/components/OnChainPay';
 import { AuthorizeMerchant } from '@/components/AuthorizeMerchant';
-import { DEMO_ADDRESSES } from '@cerberus/core/chain';
 
 interface LayerResult {
   layer: string;
@@ -81,7 +80,6 @@ export default function DemoPage() {
     to: '0x1111111111111111111111111111111111111111',
     amount: 25,
     purpose: 'Purchase running shoes',
-    challengeSignature: 'demo-valid-signature',
   });
 
   const [policyDraft, setPolicyDraft] = useState({
@@ -94,7 +92,7 @@ export default function DemoPage() {
   const [selectedAudit, setSelectedAudit] = useState<string | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [showAgentForm, setShowAgentForm] = useState(false);
-  const [agentForm, setAgentForm] = useState({ agentId: '', name: '', walletAddress: '', publicKey: '' });
+  const [agentForm, setAgentForm] = useState({ agentId: '', name: '' });
   const [agentMsg, setAgentMsg] = useState<string | null>(null);
   const { isConnected } = useAccount();
   const [walletSessionAt, setWalletSessionAt] = useState<string | null>(null);
@@ -165,6 +163,7 @@ export default function DemoPage() {
         body: JSON.stringify({
           ...customForm,
           challengeNonce: issuedNonce ?? 'demo-nonce',
+          challengeSignature: 'demo-valid-signature',
         }),
       });
       const data = await res.json();
@@ -215,6 +214,24 @@ export default function DemoPage() {
     }
   }
 
+  async function handleMerchantRevoked(merchant: `0x${string}`) {
+    const current = policy?.whitelist ?? [];
+    const next = current.filter((addr) => addr.toLowerCase() !== merchant.toLowerCase());
+    const res = await fetch('/api/policy', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ whitelist: next }),
+    });
+    const updated = await res.json();
+    setPolicy(updated);
+    setCustomForm((form) =>
+      form.to.toLowerCase() === merchant.toLowerCase()
+        ? { ...form, to: updated.whitelist[0] ?? '', purpose: 'Pay whitelisted merchant' }
+        : form,
+    );
+    await refresh();
+  }
+
   async function handleMerchantAuthorized(merchant: `0x${string}`) {
     const current = policy?.whitelist ?? [];
     if (!current.some((addr) => addr.toLowerCase() === merchant.toLowerCase())) {
@@ -262,7 +279,7 @@ export default function DemoPage() {
       setAgentMsg(data.error ?? 'Registration failed');
       return;
     }
-    setAgentForm({ agentId: '', name: '', walletAddress: '', publicKey: '' });
+    setAgentForm({ agentId: '', name: '' });
     setShowAgentForm(false);
     setSelectedAgentId(data.agentId);
     setAgentMsg('Agent registered successfully');
@@ -286,18 +303,6 @@ export default function DemoPage() {
           <h1 style={{ fontSize: '2rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
             Cerberus
           </h1>
-          <span
-            style={{
-              fontSize: '0.75rem',
-              padding: '0.2rem 0.6rem',
-              borderRadius: 999,
-              background: 'var(--accent-glow)',
-              color: 'var(--accent)',
-              border: '1px solid var(--accent)',
-            }}
-          >
-            DEMO
-          </span>
           <ChainStatusBadge />
         </div>
         <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem' }}>
@@ -339,7 +344,7 @@ export default function DemoPage() {
             fontSize: '0.875rem',
           }}
         >
-          Reset Demo
+          Reset
         </button>
       </div>
 
@@ -418,7 +423,6 @@ export default function DemoPage() {
                   <div className="agent-main">
                     <div className="agent-title-row"><strong>{agent.name}</strong><span className={agent.active ? 'status-chip status-chip-green' : 'status-chip status-chip-red'}>{agent.active ? 'ACTIVE' : 'SUSPENDED'}</span></div>
                     <div className="mono agent-id">{agent.agentId}</div>
-                    <div className="agent-meta"><span>Wallet <b className="mono">{agent.walletAddress.slice(0, 8)}…{agent.walletAddress.slice(-6)}</b></span><span>Registered {new Date(agent.registeredAt).toLocaleDateString()}</span></div>
                   </div>
                   <div className="agent-trust"><span>Trust</span><strong>Verified</strong></div>
                 </button>
@@ -426,11 +430,11 @@ export default function DemoPage() {
               {selectedAgentId && (() => {
                 const agent = agents.find((item) => item.agentId === selectedAgentId);
                 if (!agent) return null;
-                const activity = auditLog.filter((record) => record.request.agentId === agent.agentId);
+                const activity = sessionAudit.filter((record) => record.request.agentId === agent.agentId);
                 const spend = activity.filter((record) => record.finalDecision === 'approved').reduce((sum, record) => sum + Number(record.request.amount ?? 0), 0);
                 return <div className="agent-detail-card">
                   <div className="section-heading"><div><div className="section-label">Agent detail</div><h2>{agent.name}</h2></div><button className="status-chip status-chip-red" onClick={(event) => { event.stopPropagation(); void toggleAgent(agent); }}>{agent.active ? 'SUSPEND AGENT' : 'ACTIVATE AGENT'}</button></div>
-                  <div className="agent-detail-grid"><div><span className="section-label">Identity</span><div className="mono detail-value">{agent.agentId}</div><div className="mono detail-value">{agent.walletAddress}</div></div><div><span className="section-label">Session activity</span><div className="detail-stat"><strong>${spend}</strong><span>approved spend</span></div><div className="detail-stat"><strong>{activity.length}</strong><span>audit events</span></div></div></div>
+                  <div className="agent-detail-grid"><div><span className="section-label">Identity</span><div className="mono detail-value">{agent.agentId}</div></div><div><span className="section-label">Session activity</span><div className="detail-stat"><strong>${spend}</strong><span>approved spend</span></div><div className="detail-stat"><strong>{activity.length}</strong><span>audit events</span></div></div></div>
                   <div className="agent-permissions"><span className="section-label">Permissions</span><span>✓ Challenge authentication</span><span>✓ Whitelisted recipients only</span><span>✕ Cannot modify Policy</span></div>
                   <div className="delegate-panel"><div><span className="section-label">On-chain settlement</span><p>Live demo pays with PaymentGateway.pay() from the user wallet. Delegate signing is reserved in the contracts and is not part of the finals path.</p></div></div>
                 </div>;
@@ -441,9 +445,9 @@ export default function DemoPage() {
                 <div className="agent-form-card">
                   <div className="section-heading"><div><div className="section-label">New identity</div><h2>Register Agent</h2></div><button className="form-close" onClick={() => setShowAgentForm(false)}>×</button></div>
                   <div className="agent-form-grid">
-                    {([['agentId', 'Agent ID', 'agent-research-002'], ['name', 'Display name', 'Research Agent'], ['walletAddress', 'Wallet address', '0x...'], ['publicKey', 'Public key (optional)', 'ed25519:...']] as const).map(([key, label, placeholder]) => <label key={key}><span>{label}</span><input value={agentForm[key]} placeholder={placeholder} onChange={(event) => setAgentForm({ ...agentForm, [key]: event.target.value })} /></label>)}
+                    {([['agentId', 'Agent ID', 'agent-research-002'], ['name', 'Display name', 'Research Agent']] as const).map(([key, label, placeholder]) => <label key={key}><span>{label}</span><input value={agentForm[key]} placeholder={placeholder} onChange={(event) => setAgentForm({ ...agentForm, [key]: event.target.value })} /></label>)}
                   </div>
-                  <div className="agent-form-actions"><button className="secondary-action" onClick={() => setShowAgentForm(false)}>Cancel</button><button className="primary-action" disabled={!agentForm.agentId || !agentForm.name || !agentForm.walletAddress} onClick={() => void registerAgent()}>Register Agent</button></div>
+                  <div className="agent-form-actions"><button className="secondary-action" onClick={() => setShowAgentForm(false)}>Cancel</button><button className="primary-action" disabled={!agentForm.agentId || !agentForm.name} onClick={() => void registerAgent()}>Register Agent</button></div>
                   <p className="form-message">This writes the in-memory identity store for Layer 1. It does not register the agent on-chain — do not use a newly added agent for MetaMask pay.</p>
                   {agentMsg && <p className="form-message">{agentMsg}</p>}
                 </div>
@@ -459,8 +463,11 @@ export default function DemoPage() {
                 <div className="policy-block"><div className="section-label">Budget controls</div><div className="policy-stat"><span>Max / transaction</span><strong>${policy.maxPerTransaction}</strong></div><div className="policy-stat"><span>Daily limit</span><strong>${policy.maxDaily}</strong></div><div className="policy-stat"><span>Session limit</span><strong>${policy.maxSession}</strong></div></div>
                 <div className="policy-block"><div className="section-label">Risk controls</div><div className="policy-stat"><span>Human approval above</span><strong>${policy.approvalThreshold}</strong></div><div className="policy-stat"><span>Blacklist entries</span><strong>{policy.blacklist.length}</strong></div><div className="policy-stat"><span>Whitelisted recipients</span><strong>{policy.whitelist.length}</strong></div></div>
               </div>
-              <div className="policy-addresses"><div className="section-label">On-chain whitelist</div>{policy.whitelist.map((address) => <div className="address-row" key={address}><span className="status-dot" /> <span className="mono">{address}</span><span className="address-verified">VERIFIED</span></div>)}</div>
-              <AuthorizeMerchant onAuthorized={(merchant) => void handleMerchantAuthorized(merchant)} />
+              <AuthorizeMerchant
+                whitelist={policy.whitelist}
+                onAuthorized={(merchant) => void handleMerchantAuthorized(merchant)}
+                onRevoked={(merchant) => void handleMerchantRevoked(merchant)}
+              />
             </div>
           )}
 
@@ -491,7 +498,7 @@ export default function DemoPage() {
                   ))}
                 </select>
               </label>
-              {(['to', 'purpose', 'challengeSignature'] as const).map((field) => (
+              {(['to', 'purpose'] as const).map((field) => (
                 <label key={field} style={{ display: 'block', marginBottom: '0.75rem' }}>
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
                     {field}
@@ -511,28 +518,6 @@ export default function DemoPage() {
                   />
                 </label>
               ))}
-              <button
-                type="button"
-                onClick={() =>
-                  setCustomForm({
-                    ...customForm,
-                    to: DEMO_ADDRESSES.newMerchant,
-                    amount: 25,
-                    purpose: 'Pay new vendor pending owner authorization',
-                  })
-                }
-                style={{
-                  marginBottom: '0.85rem',
-                  padding: '0.4rem 0.75rem',
-                  borderRadius: 8,
-                  border: '1px solid var(--border)',
-                  background: 'transparent',
-                  color: 'var(--text-muted)',
-                  fontSize: '0.75rem',
-                }}
-              >
-                Load unwhitelisted merchant (0x5555…5555)
-              </button>
               <label style={{ display: 'block', marginBottom: '1rem' }}>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
                   amount (USD)
@@ -572,10 +557,15 @@ export default function DemoPage() {
 
           {activeTab === 'audit' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              {auditLog.length === 0 && (
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>No audit records yet. Run a scenario first.</p>
+              {!isConnected && (
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>
+                  Connect a wallet to start the audit session. Overview still shows the live firewall decision on the right.
+                </p>
               )}
-              {auditLog.map((r) => {
+              {isConnected && sessionAudit.length === 0 && (
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>No audit records in this wallet session yet.</p>
+              )}
+              {sessionAudit.map((r) => {
                 const ds = decisionStyle(r.finalDecision);
                 return (
                   <div

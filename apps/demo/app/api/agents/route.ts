@@ -7,8 +7,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  if (!body.agentId || !body.name || !body.walletAddress) {
-    return NextResponse.json({ error: 'agentId, name and walletAddress are required' }, { status: 400 });
+  if (!body.agentId || !body.name) {
+    return NextResponse.json({ error: 'agentId and name are required' }, { status: 400 });
   }
   if (getStore().getAgent(body.agentId)) {
     return NextResponse.json({ error: 'Agent already exists' }, { status: 409 });
@@ -16,8 +16,8 @@ export async function POST(req: NextRequest) {
   const agent: AgentRecord = {
     agentId: String(body.agentId),
     name: String(body.name),
-    walletAddress: String(body.walletAddress),
-    publicKey: String(body.publicKey ?? `demo-pubkey-${body.agentId}`),
+    walletAddress: '',
+    publicKey: `demo-pubkey-${body.agentId}`,
     active: true,
     registeredAt: new Date().toISOString(),
   };

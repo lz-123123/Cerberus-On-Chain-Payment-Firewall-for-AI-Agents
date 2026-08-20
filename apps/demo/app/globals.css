@@ -122,6 +122,9 @@ body {
 .address-row:last-child { border-bottom: 0; }
 .status-dot { width: .45rem; height: .45rem; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
 .address-verified { margin-left: auto; color: var(--green); font-size: .62rem; font-weight: 700; }
+.address-locked { color: var(--text-muted); font-size: .62rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.address-remove { border: 1px solid var(--red); background: transparent; color: var(--red); border-radius: 6px; padding: .2rem .55rem; font-size: .62rem; font-weight: 700; }
+.address-remove:disabled { opacity: .45; cursor: not-allowed; }
 button:disabled { cursor: wait; }
 
 @media (max-width: 800px) {
